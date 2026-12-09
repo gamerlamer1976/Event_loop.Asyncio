@@ -12,7 +12,9 @@ async def get_field(session, url, key):
     full_url = f"{BASE_URL}{url}" if url.startswith('/') else url
     async with session.get(full_url) as response:
         data = await response.json()
-        return data.get(key, "")
+        # Данные по ссылке также обернуты в 'fields'
+        fields_data = data.get("fields", data)
+        return fields_data.get(key, "")
 
 
 async def get_multiple_fields(session, urls, key):
