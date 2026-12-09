@@ -1,5 +1,6 @@
 import asyncio
 import aiohttp
+import socket
 from models import Session, SwapiPeople
 
 BASE_URL = "https://swapi-node.vercel.app"
@@ -12,7 +13,6 @@ async def get_field(session, url, key):
     full_url = f"{BASE_URL}{url}" if url.startswith('/') else url
     async with session.get(full_url) as response:
         data = await response.json()
-        # Данные по ссылке также обернуты в 'fields'
         fields_data = data.get("fields", data)
         return fields_data.get(key, "")
 
@@ -38,11 +38,9 @@ async def process_character(session, char_data):
     """Обработка одного персонажа и всех его зависимых ссылок"""
     fields = char_data.get("fields", {})
 
-    # Извлекаем ID из URL (например, /api/people/1/)
     url = fields.get("url", "")
     char_id = str(url.strip('/').split('/')[-1])
 
-    # Запускаем разрешение внутренних ссылок параллельно
     homeworld_task = get_field(session, fields.get("homeworld"), "name")
     films_task = get_multiple_fields(session, fields.get("films", []), "title")
     starships_task = get_multiple_fields(session, fields.get("starships", []), "starship_class")
@@ -52,7 +50,6 @@ async def process_character(session, char_data):
         homeworld_task, films_task, starships_task, vehicles_task
     )
 
-    # Возвращаем готовую модель для БД
     return SwapiPeople(
         id=char_id,
         birth_year=fields.get("birth_year", ""),
@@ -71,9 +68,13 @@ async def process_character(session, char_data):
 
 
 async def main():
-    async with aiohttp.ClientSession() as http_session:
+    # Принудительно отключаем IPv6, ставим тайм-аут и ограничиваем пул соединений
+    connector = aiohttp.TCPConnector(family=socket.AF_INET, limit=15)
+    timeout = aiohttp.ClientTimeout(total=60)
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+
+    async with aiohttp.ClientSession(connector=connector, timeout=timeout, headers=headers) as http_session:
         print("Начинаем загрузку страниц...")
-        # Запрашиваем страницы с 1 по 9 параллельно
         page_tasks = [fetch_page(http_session, page) for page in range(1, 10)]
         pages = await asyncio.gather(*page_tasks)
 
@@ -81,9 +82,8 @@ async def main():
         for page in pages:
             all_characters.extend(page)
 
-        print(f"Получено персонажей из API: {len(all_characters)}. Обрабатываем ссылки...")
+        print(f"Получено персонажей из API: {len(all_characters)}. Обрабатываем ссылки (это займет немного времени)...")
 
-        # Параллельно обрабатываем все 82 записи
         process_tasks = [process_character(http_session, char) for char in all_characters]
         people_models = await asyncio.gather(*process_tasks)
 
